@@ -20,6 +20,7 @@ const SINK_STUB = `
 import { WorkerEntrypoint } from 'cloudflare:workers';
 const seen = [];
 const reports = [];
+const sessionEvents = [];
 export class ProjectionSink extends WorkerEntrypoint {
   async upsert(p) { seen.push(p); return { applied: true }; }
   async all() { return seen; }
@@ -29,6 +30,11 @@ export class ProjectionSink extends WorkerEntrypoint {
     return { ticket: 'PR-TEST' + String(reports.length).padStart(4, '0'), receivedAt: new Date().toISOString() };
   }
   async allReports() { return reports; }
+  async submitSessionEvent(e) {
+    if (globalThis.__sinkFails) throw new Error('admin store down');
+    sessionEvents.push(e);
+  }
+  async allSessionEvents() { return sessionEvents; }
   async failReports(on) { globalThis.__sinkFails = on; }
 }
 export default { fetch() { return new Response('sink'); } };`;

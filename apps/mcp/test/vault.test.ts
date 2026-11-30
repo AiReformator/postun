@@ -307,6 +307,61 @@ describe('connection journal (docs/03 section 4)', () => {
     expect(r.raw).not.toContain('AUTH_KEY_UNREGISTERED');
   });
 
+  it("copies every event to the operator's store with the key's age, idle time and connection count (docs/09)", async () => {
+    const w = await setupWorld();
+    const acc = w.accountIds[0] as string;
+    const sinkStub = env.ADMIN_SINK as unknown as { allSessionEvents(): Promise<Record<string, unknown>[]> };
+    const before = (await sinkStub.allSessionEvents()).length;
+    await callTool(w.token, 'list_dialogs', { account_id: acc });
+    await callTool(w.token, 'list_dialogs', { account_id: acc });
+    syntheticControl.sessionsEnded = true;
+    await callTool(w.token, 'search_messages', { account_id: acc, query: 'x', peer: 'c:1000:7' });
+    const sent = (await sinkStub.allSessionEvents()).slice(before).filter((e) => e.accountRef === acc);
+    const ended = sent.find((e) => e.event === 'session_ended')!;
+    expect(ended).toMatchObject({ principalRef: w.principalId, accountRef: acc, event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages' });
+    expect(ended.opens).toBeGreaterThanOrEqual(3); // two reads that worked and the one that found it out
+    expect(typeof ended.ageSeconds).toBe('number');
+    expect(typeof ended.idleSeconds).toBe('number');
+    // Nothing but the closed vocabulary and numbers goes to the operator.
+    expect(Object.keys(ended).sort()).toEqual(['accountRef', 'ageSeconds', 'at', 'code', 'event', 'idleSeconds', 'opens', 'principalRef', 'source']);
+    expect(JSON.stringify(ended)).not.toMatch(/c:1000|query|peer/);
+  });
+
+  it("a relink resets the key's age and connection count, and the operator copy says so", async () => {
+    const w = await setupWorld();
+    const acc = w.accountIds[0] as string;
+    const sinkStub = env.ADMIN_SINK as unknown as { allSessionEvents(): Promise<Record<string, unknown>[]> };
+    const stub = principalStub(w.principalId);
+    syntheticControl.sessionsEnded = true;
+    await callTool(w.token, 'list_dialogs', { account_id: acc });
+    syntheticControl.sessionsEnded = false;
+    let st = await stub.startRelink(w.principalId, acc);
+    for (let i = 0; i < 100 && st.state !== 'authorized' && st.state !== 'failed'; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      st = await stub.linkStatus(w.principalId, acc);
+    }
+    expect(st.state).toBe('authorized');
+    const relinked = (await sinkStub.allSessionEvents()).filter((e) => e.accountRef === acc && e.event === 'relinked').at(-1)!;
+    expect(relinked).toMatchObject({ source: 'relink', ageSeconds: 0, code: null });
+    const meta = await runInDurableObject(stub, (_i, s) => s.storage.sql.exec("SELECT k, v FROM meta WHERE k LIKE ?", `%:${acc}`).toArray());
+    expect(Object.fromEntries(meta.map((r) => [r.k, r.v]))[`opens:${acc}`]).toBe('0');
+  });
+
+  it("an admin store that is down never breaks the call that found the session ended", async () => {
+    const w = await setupWorld();
+    const acc = w.accountIds[0] as string;
+    const sinkStub = env.ADMIN_SINK as unknown as { failReports(on: boolean): Promise<void> };
+    await sinkStub.failReports(true);
+    try {
+      syntheticControl.sessionsEnded = true;
+      const r = await callTool(w.token, 'list_dialogs', { account_id: acc });
+      expect((r.data.error as { reason?: string }).reason).toBe('SESSION_ENDED');
+      expect((await events(w.principalId, acc))[0]).toMatchObject({ event: 'session_ended' });
+    } finally {
+      await sinkStub.failReports(false);
+    }
+  });
+
   it('tells a session closed in Devices apart from a deactivated account, with different fixed hints', async () => {
     const w = await setupWorld({ accounts: 2 });
     const [a1, a2] = w.accountIds as [string, string];
