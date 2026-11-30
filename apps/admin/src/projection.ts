@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import {
-  AdminProjectionSchema, ProblemReportSchema, REPORT_BACKLOG_LIMIT, type AdminProjection, type ProblemReport, type ProblemReportReceipt, type ProjectionSinkRpc
+  AdminProjectionSchema, OperatorSessionEventSchema, ProblemReportSchema, REPORT_BACKLOG_LIMIT, type AdminProjection, type OperatorSessionEvent, type ProblemReport, type ProblemReportReceipt, type ProjectionSinkRpc
 } from '@postun/contracts';
 import type { Env } from './env';
 
@@ -22,7 +22,25 @@ export class ProjectionSink extends WorkerEntrypoint<Env> implements ProjectionS
     )
       .bind(v.principalRef, v.revision, v.linkedAccounts, v.status, v.plan, v.month, v.successCount, v.outBytes, Date.now())
       .run();
+    // A deleted profile takes the operator's copy of its connection journal with it.
+    if (r.meta.changes > 0 && v.status === 'deleted') {
+      await this.env.ADMIN_DB.prepare('DELETE FROM session_events WHERE principal_ref = ?').bind(v.principalRef).run();
+    }
     return { applied: r.meta.changes > 0 };
+  }
+
+  /**
+   * Stores the operator's copy of one connection-journal event (docs/09). Re-validated here, at the boundary of the admin
+   * store. Idempotent: a retry of the same (account, time, event) changes nothing.
+   */
+  async submitSessionEvent(e: OperatorSessionEvent): Promise<void> {
+    const v = OperatorSessionEventSchema.parse(e);
+    await this.env.ADMIN_DB.prepare(
+      `INSERT OR IGNORE INTO session_events (at, principal_ref, account_ref, event, code, source, age_s, idle_s, opens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(v.at, v.principalRef, v.accountRef, v.event, v.code, v.source, v.ageSeconds, v.idleSeconds, v.opens)
+      .run();
   }
 
   /**

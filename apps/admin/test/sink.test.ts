@@ -46,6 +46,50 @@ const report = (over: Record<string, unknown> = {}) => ({
   accountRef: '11111111-1111-4111-8111-111111111111', client: 'ChatGPT', summary: 'Reconnect shows no QR code after pressing the button.', ...over
 });
 
+const sev = (over: Record<string, unknown> = {}) => ({
+  principalRef: 'ref_BBBBBBBBBBBBBBBBBBBB', accountRef: '11111111-1111-4111-8111-111111111111', event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages',
+  at: 1_800_000_000_000, ageSeconds: 650_000, idleSeconds: 3600, opens: 412, ...over
+});
+
+describe('ProjectionSink.submitSessionEvent (operator copy of the connection journal)', () => {
+  it('stores one event with its three numbers', async () => {
+    await sink().submitSessionEvent(sev() as never);
+    const r = await db.prepare('SELECT * FROM session_events').first<Record<string, unknown>>();
+    expect(r).toMatchObject({ at: 1_800_000_000_000, principal_ref: 'ref_BBBBBBBBBBBBBBBBBBBB', account_ref: '11111111-1111-4111-8111-111111111111', event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages', age_s: 650_000, idle_s: 3600, opens: 412 });
+  });
+  it('is idempotent: a retry of the same event stores nothing new', async () => {
+    await sink().submitSessionEvent(sev() as never);
+    await sink().submitSessionEvent(sev() as never);
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(1);
+  });
+  it('accepts events without a code, source or timing', async () => {
+    await sink().submitSessionEvent(sev({ event: 'linked', code: null, source: null, ageSeconds: null, idleSeconds: null, opens: 0 }) as never);
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(1);
+  });
+  it('rejects anything outside the closed vocabulary and stores nothing', async () => {
+    const bad = [
+      sev({ event: 'free text' }), sev({ code: 'MY_OWN_CODE' }), sev({ source: 'Has Spaces and 123' }), sev({ source: 'x'.repeat(41) }), sev({ accountRef: 'not-a-uuid' }),
+      sev({ principalRef: 'short' }), sev({ at: 0 }), sev({ ageSeconds: -1 }), sev({ opens: 1.5 }), { ...sev(), peer: 'c:1000:7' }, { ...sev(), query: 'secret' }
+    ];
+    for (const b of bad) await expect(sink().submitSessionEvent(b as never)).rejects.toThrow();
+    expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(0);
+  });
+  it('removes the owner\'s events when the profile is deleted, and only theirs', async () => {
+    await sink().submitSessionEvent(sev() as never);
+    await sink().submitSessionEvent(sev({ principalRef: 'ref_CCCCCCCCCCCCCCCCCCCC', at: 1_800_000_000_001 }) as never);
+    await sink().upsert(proj({ revision: 5, status: 'deleted' }));
+    expect((await db.prepare('SELECT principal_ref FROM session_events').all()).results).toEqual([{ principal_ref: 'ref_CCCCCCCCCCCCCCCCCCCC' }]);
+  });
+  it('is not reachable over HTTP', async () => {
+    for (const path of ['/submitSessionEvent', '/session_events']) {
+      for (const method of ['GET', 'POST']) {
+        const res = await call(makeEnv(), path, { method, body: method === 'POST' ? JSON.stringify(sev()) : undefined, headers: { 'content-type': 'application/json' } });
+        expect([404, 405]).toContain(res.status);
+      }
+    }
+  });
+});
+
 describe('ProjectionSink.submitReport', () => {
   it('stores a report and returns a ticket the user can quote', async () => {
     const r = await sink().submitReport(report() as never);

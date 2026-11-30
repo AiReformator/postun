@@ -8,7 +8,7 @@
  *   postun-mcp   --(binding ADMIN_SINK, entrypoint ProjectionSink)--> postun-admin
  *   postun-admin --(binding CONTROL, entrypoint AdminControl)--> postun-auth  (suspend/resume only)
  */
-import type { AccountEventView, AdminProjection, GrantProps, UsageView } from './dto';
+import type { AccountEventView, AdminProjection, GrantProps, OperatorSessionEvent, UsageView } from './dto';
 import type { ProblemReport, ProblemReportReceipt } from './help';
 import type { SessionErrorCode } from './errors';
 import type { Scope } from './scopes';
@@ -97,4 +97,6 @@ export interface ProjectionSinkRpc {
   upsert(p: AdminProjection): Promise<{ applied: boolean }>;
   /** Stores one problem report sent by an AI client with the user's confirmation. Rejects when the backlog is full. */
   submitReport(r: ProblemReport): Promise<ProblemReportReceipt>;
+  /** Stores the operator's copy of one connection-journal event (docs/09). Idempotent per (account, time, event). */
+  submitSessionEvent(e: OperatorSessionEvent): Promise<void>;
 }

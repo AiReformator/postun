@@ -17,7 +17,10 @@ describe('hourly cron purge', () => {
     await db.batch([s.bind('dead', 'u', 'i', '[]', now - 2 * 3600_000, now - 3600_000, now, 'x'), s.bind('live', 'u', 'i', '[]', now, now, now, 'x')]);
     const rep = db.prepare("INSERT INTO problem_reports (id, created_at, principal_ref, category, summary) VALUES (?, ?, 'ref_BBBBBBBBBBBBBBBBBBBB', 'other', 'a synthetic problem')");
     await db.batch([rep.bind('PR-OLD00001', now - 91 * day), rep.bind('PR-NEW00001', now - 89 * day)]);
+    const ev = db.prepare("INSERT INTO session_events (at, principal_ref, account_ref, event, opens) VALUES (?, 'ref_BBBBBBBBBBBBBBBBBBBB', '11111111-1111-4111-8111-111111111111', 'session_ended', 3)");
+    await db.batch([ev.bind(now - 181 * day), ev.bind(now - 179 * day)]);
     await worker.scheduled(createScheduledController(), makeEnv());
+    expect((await db.prepare('SELECT at FROM session_events').all()).results).toEqual([{ at: now - 179 * day }]); // session events: 180 days
     expect((await db.prepare('SELECT action_code FROM admin_audit').all()).results).toEqual([{ action_code: 'new' }]);
     expect((await db.prepare('SELECT state_hash FROM login_states').all()).results).toEqual([{ state_hash: 'c' }]);
     expect((await db.prepare('SELECT state_hash FROM consumed_login_states').all()).results).toEqual([{ state_hash: 'live' }]);

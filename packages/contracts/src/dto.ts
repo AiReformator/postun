@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SessionErrorCode } from './errors';
+import { SESSION_ERROR_CODES, type SessionErrorCode } from './errors';
 import { SCOPES } from './scopes';
 
 export const GrantPropsSchema = z.object({
@@ -35,6 +35,30 @@ export type SessionEventKind = (typeof SESSION_EVENT_KINDS)[number];
 
 /** What triggered the event: an AI tool call (by tool name), the periodic health check, or the link flow. */
 export type SessionEventSource = 'health_check' | 'link' | 'relink' | (string & {});
+
+/**
+ * The operator's copy of a connection-journal event (docs/09). What the service team reads to find out why sessions end
+ * and to tune the service: the same closed vocabulary as the journal plus three numbers that explain it. Opaque refs
+ * only (the same principalRef as the admin projection, the Postun account id); never message text, chats, queries,
+ * file names or Telegram free text.
+ */
+export const SESSION_EVENT_RETENTION_DAYS = 180;
+export const OperatorSessionEventSchema = z.strictObject({
+  principalRef: z.string().min(16).max(64),
+  accountRef: z.uuid(),
+  event: z.enum(SESSION_EVENT_KINDS),
+  code: z.enum(SESSION_ERROR_CODES).nullable(),
+  source: z.string().regex(/^[a-z_]{2,40}$/).nullable(),
+  /** Epoch ms of the event. */
+  at: z.number().int().positive(),
+  /** Seconds since the session was linked or relinked: how long this Telegram key lived. */
+  ageSeconds: z.number().int().min(0).nullable(),
+  /** Seconds since this account's session last worked, before the event: the key died within this window. */
+  idleSeconds: z.number().int().min(0).nullable(),
+  /** Telegram connections opened for this account since it was linked or relinked: how much connection churn the key saw. */
+  opens: z.number().int().min(0)
+});
+export type OperatorSessionEvent = z.infer<typeof OperatorSessionEventSchema>;
 
 export interface AccountEventView {
   at: string; // ISO time

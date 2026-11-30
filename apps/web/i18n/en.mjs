@@ -398,7 +398,7 @@ export default {
     r9a: 'Phone number, username, file names',
     r9b: 'Not stored by default',
     r10a: "Account connection journal",
-    r10b: "Up to 100 latest events per account and no longer than 180 days: time, kind of event (connected, session ended, reconnected), Telegram error name and source. No messages, chats, queries or names. Deleted when the account is disconnected and when the profile is deleted.",
+    r10b: "Up to 100 latest events per account and no longer than 180 days: time, kind of event (connected, session ended, reconnected), Telegram error name and source. No messages, chats, queries or names. The account's own journal is deleted when the account is disconnected and when the profile is deleted. The Postun team also keeps a copy of these events, with three numbers (how long the session lived, how long it had been idle, how many connections it saw), for 180 days to find out why sessions end; it is deleted with the profile.",
     r11a: "Problem reports",
     r11b: "Only if you confirmed sending in the chat with your AI: category, tool name, error code, your short text of up to 500 characters (links, @names and long numbers are removed) and the Postun account id. 90 days, visible only to the service operator.",
     p1: 'The Telegram ID is stored only as an HMAC index and an encrypted value. Sessions are encrypted with AES-256-GCM using a separate key per account. Keys are kept in Cloudflare secrets, not in the repository.',

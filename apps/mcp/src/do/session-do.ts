@@ -6,7 +6,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import {
-  AdminProjectionSchema, fromBase64Url, fromUtf8, hmac, HTTP_STATUS, isSessionErrorCode, jsonResponse, normalizeScopes, openSession, PostunError, ProblemReportSchema,
+  AdminProjectionSchema, OperatorSessionEventSchema, fromBase64Url, fromUtf8, hmac, HTTP_STATUS, isSessionErrorCode, jsonResponse, normalizeScopes, openSession, PostunError, ProblemReportSchema,
   randomToken, REPORT_RETENTION_DAYS, REPORT_REVIEW_HOURS, REPORT_SUMMARY_MIN, REPORTS_PER_DAY, retainedDays, retainedMonths, rewrapSession, sealSession, scrubReportText,
   SESSION_EVENT_KINDS, sha256, timingSafeEqual, toBase64Url, toSafeError, TOOL_SCOPE, utcDay, utcMonth, utf8,
   type AccountEventView, type ErrorCode, type GrantRecord, type LinkState, type SafeError, type SessionEnvelope, type ReportCategory, type SessionErrorCode, type SessionEventKind, type ToolName,
@@ -766,13 +766,16 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
     const used = this.account(accountId)?.envelope ?? acc.envelope;
     const adapter = await selectAdapter(this.env);
     let session: TelegramSession;
+    this.bumpOpens(accountId); // counts every attempt to connect, also the one that finds the session ended
     try {
       session = await adapter.open(payload.s);
     } catch (e) {
       throw this.noteEnded(accountId, used, mapTelegramError(e), source);
     }
     try {
-      return await fn(session);
+      const out = await fn(session);
+      this.markWorked(accountId);
+      return out;
     } catch (e) {
       throw this.noteEnded(accountId, used, e, source);
     } finally {
@@ -816,8 +819,9 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
    * must not break the operation it describes.
    */
   private recordEvent(accountId: string, event: SessionEventKind, code: SessionErrorCode | null, source: string | null): void {
+    const at = Date.now();
     try {
-      this.run('INSERT INTO account_events(account_id, at, event, code, source) VALUES(?, ?, ?, ?, ?)', accountId, Date.now(), event, code, source);
+      this.run('INSERT INTO account_events(account_id, at, event, code, source) VALUES(?, ?, ?, ?, ?)', accountId, at, event, code, source);
       this.run(
         'DELETE FROM account_events WHERE account_id = ? AND id NOT IN (SELECT id FROM account_events WHERE account_id = ? ORDER BY id DESC LIMIT ?)',
         accountId, accountId, MAX_EVENTS_PER_ACCOUNT
@@ -825,12 +829,82 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
     } catch {
       // advisory: swallow without logging
     }
+    this.emitOperatorEvent(accountId, event, code, source, at);
+  }
+
+  // ------------------------------------------------------------------ operator diagnostics (docs/09)
+
+  /** One Telegram connection opened for this account (counted since the last link or relink). */
+  private bumpOpens(accountId: string): void {
+    try {
+      this.setMeta(`opens:${accountId}`, String(Number(this.getMeta(`opens:${accountId}`) ?? '0') + 1));
+    } catch {
+      // advisory
+    }
+  }
+
+  /** The session just worked. Written at most once a minute: a window of a minute is precise enough for "when did it die". */
+  private markWorked(accountId: string): void {
+    try {
+      const now = Date.now();
+      if (now - Number(this.getMeta(`ok:${accountId}`) ?? '0') >= 60_000) this.setMeta(`ok:${accountId}`, String(now));
+    } catch {
+      // advisory
+    }
+  }
+
+  /**
+   * The operator's copy of a journal event, with three numbers that explain it: how long the key lived (age), how long it
+   * had been idle before the event (the key died inside that window) and how many Telegram connections it saw (churn).
+   * Closed vocabulary and numbers only. Best effort: two attempts, never blocks or fails the operation it describes.
+   */
+  private emitOperatorEvent(accountId: string, event: SessionEventKind, code: SessionErrorCode | null, source: string | null, at: number): void {
+    try {
+      const sink = this.env.ADMIN_SINK;
+      this.principal ??= this.getMeta('principal');
+      if (!sink || !this.principal) return;
+      const linkedAt = Number(this.getMeta(`linkat:${accountId}`) ?? '0') || this.account(accountId)?.created_at || 0;
+      const workedAt = Number(this.getMeta(`ok:${accountId}`) ?? '0');
+      const secs = (from: number) => (from > 0 ? Math.max(0, Math.floor((at - from) / 1000)) : null);
+      const parsed = OperatorSessionEventSchema.safeParse({
+        principalRef: this.principal,
+        accountRef: accountId,
+        event,
+        code,
+        source: source !== null && /^[a-z_]{2,40}$/.test(source) ? source : null,
+        at,
+        ageSeconds: event === 'linked' || event === 'relinked' ? 0 : secs(linkedAt),
+        idleSeconds: secs(workedAt),
+        opens: Number(this.getMeta(`opens:${accountId}`) ?? '0')
+      });
+      if (event === 'linked' || event === 'relinked') {
+        this.setMeta(`linkat:${accountId}`, String(at));
+        this.setMeta(`ok:${accountId}`, String(at));
+        this.setMeta(`opens:${accountId}`, '0');
+      }
+      if (!parsed.success) return;
+      const e = parsed.data;
+      this.ctx.waitUntil(
+        (async () => {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              await sink.submitSessionEvent(e);
+              return;
+            } catch {
+              // try once more, then give up without logging
+            }
+          }
+        })()
+      );
+    } catch {
+      // advisory
+    }
   }
 
   private purgeEvents(accountId: string): void {
     try {
       this.run('DELETE FROM account_events WHERE account_id = ?', accountId);
-      this.run('DELETE FROM meta WHERE k = ?', `probe:${accountId}`);
+      this.run('DELETE FROM meta WHERE k IN (?, ?, ?, ?)', `probe:${accountId}`, `opens:${accountId}`, `ok:${accountId}`, `linkat:${accountId}`);
     } catch {
       // advisory
     }
