@@ -62,7 +62,7 @@ Admin Worker создаёт state, nonce и PKCE verifier, шифрует их �
 
 Псевдонимный ID владельца, число связанных аккаунтов, статус, beta_free, success_count/out_bytes за месяц, общие классы ошибок. Не показываются переписка, номера телефонов, список читаемых каналов, документы, имена файлов, OAuth или MTProto secrets. Операции «войти как пользователь» нет. Действия администраторов пишутся в аудит без содержимого.
 
-Admin Worker имеет только два binding: собственную admin metadata D1 и service binding `CONTROL` к отдельной точке входа `AdminControl` с фиксированной схемой агрегатов и ограниченными командами suspend/resume. Bindings к Control D1, OAuth KV и SessionAndQuotaDO отсутствуют; `AdminControl` не публикуется как HTTP route.
+Admin Worker имеет только два binding: собственную admin metadata D1 и service binding `CONTROL` к отдельной точке входа `AdminControl` с фиксированной схемой агрегатов и ограниченными командами suspend/resume. Bindings к Control D1, OAuth KV и SessionAndQuotaDO отсутствуют; `AdminControl` не публикуется как HTTP route. Единственный исходящий запрос кроме OIDC — часовое чтение агрегатных служебных метрик через Analytics Engine SQL API (`api.cloudflare.com`, секрет `ANALYTICS_TOKEN` с одним правом Account Analytics Read) в таблицу `daily_stats` ([09](09_SUPPORT_REPORTS.md) §5).
 
 ## 8. Самостоятельная установка
 

@@ -82,6 +82,7 @@ jobs:
           POSTUN_KV_OAUTH_ID: ${{ secrets.POSTUN_KV_OAUTH_ID }}
           POSTUN_D1_CONTROL_ID: ${{ secrets.POSTUN_D1_CONTROL_ID }}
           POSTUN_D1_ADMIN_ID: ${{ secrets.POSTUN_D1_ADMIN_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # APPS is a space-separated list validated by changed-apps.mjs; word splitting is intended.
         run: node scripts/deploy/render-wrangler.mjs $APPS
       - name: Apply D1 migrations and deploy

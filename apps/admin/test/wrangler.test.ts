@@ -29,7 +29,8 @@ describe.each([['production', cfg], ['staging', (cfg.env as Record<string, Recor
   it('names no forbidden resources and keeps secrets out of vars', () => {
     const text = JSON.stringify(c);
     for (const f of FORBIDDEN) expect(text).not.toContain(f);
-    expect(Object.keys(c.vars as object).sort()).toEqual(['ADMIN_ORIGIN', 'APP_ENV']);
+    expect(Object.keys(c.vars as object).sort()).toEqual(['ADMIN_ORIGIN', 'ANALYTICS_ACCOUNT_ID', 'APP_ENV']);
+    expect((c.vars as Record<string, string>).ANALYTICS_ACCOUNT_ID).toBe('REPLACE_WITH_ACCOUNT_ID'); // filled at deploy, never committed
   });
   it('is not public via workers.dev and has observability disabled', () => {
     expect(c.workers_dev).toBe(false);

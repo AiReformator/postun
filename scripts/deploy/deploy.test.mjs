@@ -10,7 +10,8 @@ const ENV = {
   POSTUN_DOMAIN: 'postun.org',
   POSTUN_KV_OAUTH_ID: '0123456789abcdef0123456789abcdef',
   POSTUN_D1_CONTROL_ID: '11111111-2222-4333-8444-555555555555',
-  POSTUN_D1_ADMIN_ID: '66666666-7777-4888-8999-aaaaaaaaaaaa'
+  POSTUN_D1_ADMIN_ID: '66666666-7777-4888-8999-aaaaaaaaaaaa',
+  CLOUDFLARE_ACCOUNT_ID: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 };
 const src = (app) => readFileSync(new URL(`../../apps/${app}/wrangler.jsonc`, import.meta.url), 'utf8');
 
@@ -31,6 +32,8 @@ test('resource IDs land in the right bindings', () => {
   assert.equal(auth.d1_databases[0].database_id, ENV.POSTUN_D1_CONTROL_ID);
   const admin = JSON.parse(render('admin', src('admin'), ENV));
   assert.equal(admin.d1_databases[0].database_id, ENV.POSTUN_D1_ADMIN_ID);
+  assert.equal(admin.vars.ANALYTICS_ACCOUNT_ID, ENV.CLOUDFLARE_ACCOUNT_ID);
+  assert.throws(() => render('admin', src('admin'), { ...ENV, CLOUDFLARE_ACCOUNT_ID: '' }), /CLOUDFLARE_ACCOUNT_ID missing or invalid/);
 });
 
 test('missing or malformed settings fail closed and name the setting, not the value', () => {

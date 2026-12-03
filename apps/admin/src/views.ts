@@ -1,4 +1,5 @@
 import type { Role } from './config';
+import type { DailyStats } from './stats';
 
 export const esc = (v: unknown): string =>
   String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
@@ -39,6 +40,8 @@ export interface DashData {
   page: number;
   hasNext: boolean;
   quota: string | null;
+  /** Newest first, at most 14 days (daily_stats). */
+  daily: DailyStats[];
 }
 
 const num = (n: number): string => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -52,6 +55,27 @@ export function bytes(n: number): string {
   }
   return `${i ? v.toFixed(1) : v} ${u[i]}`;
 }
+const sumOf = (c: Record<string, number> | undefined): number => Object.values(c ?? {}).reduce((a, b) => a + b, 0);
+const dash = (v: number | null | undefined, f: (n: number) => string = num): string => (v === null || v === undefined ? '—' : f(v));
+
+/** Daily statistics table (docs/09 §5). Every value is a number or a vocabulary label; still escaped. */
+export function dailyTable(days: DailyStats[]): string {
+  if (!days.length) return '<p class="mu">Статистика ещё не собрана: она появляется после первого запуска часового задания.</p>';
+  const rows = days
+    .map((d) => {
+      const approved = d.oauth?.consent_approved?.ok;
+      const ended = Object.entries(d.sessions ?? {}).filter(([k]) => k.startsWith('session_ended')).reduce((a, [, n]) => a + n, 0);
+      return `<tr><td>${esc(d.day)}</td><td>${dash(d.users?.active)}</td><td>${dash(d.calls?.total)}</td><td>${dash(d.calls?.errors)}</td><td>${dash(d.calls?.p95Ms, (n) => `${num(Math.round(n))} мс`)}</td><td>${dash(d.snapshot?.principals_created_24h)}</td><td>${dash(d.oauth ? (approved ?? 0) : null)}</td><td>${num(ended)}</td><td>${num(d.reports ?? 0)}</td><td class="mu">${d.metrics ? '' : 'без метрик'}</td></tr>`;
+    })
+    .join('');
+  const total = sumOf(days[0]?.calls?.errorCodes);
+  const codes = Object.entries(days[0]?.calls?.errorCodes ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${esc(k)}: ${num(n)}`)
+    .join(', ');
+  return `<table><thead><tr><th>День (UTC)</th><th>Активных</th><th>Вызовов</th><th>Ошибок</th><th>p95</th><th>Регистраций за 24 ч</th><th>Подключений ИИ</th><th>Сессий завершилось</th><th>Обращений</th><th></th></tr></thead><tbody>${rows}</tbody></table>${total ? `<p class="mu">Ошибки за ${esc(days[0]?.day)}: ${codes}.</p>` : ''}`;
+}
+
 const short = (ref: string): string => (ref.length > 12 ? `${ref.slice(0, 8)}…${ref.slice(-4)}` : ref);
 
 const MESSAGES: Record<string, string> = {
@@ -88,6 +112,7 @@ export function dashboard(nonce: string, d: DashData, u: { subject: string; leve
     nonce,
     `${flash ? `<p class="note">${esc(flash)}</p>` : ''}<h1>Сводка <span class="beta">Beta</span></h1>
 <div class="cards">${card('Принципалы', num(d.principals))}${card('Связанные аккаунты', num(d.accounts))}${card('Активные', num(d.active))}${card('Приостановлены', num(d.suspended))}${card('Удалены', num(d.deleted))}${card('План beta_free', num(d.betaFree))}${card(`Успешных за ${d.month}`, num(d.monthSuccess))}${card(`Исходящий трафик за ${d.month}`, bytes(d.monthBytes))}</div>
+<h2>Статистика по дням</h2><p class="mu">Только агрегаты: служебные метрики Analytics Engine и счётчики журнала соединений и обращений. «Без метрик» — токен аналитики не задан или API не ответил.</p>${dailyTable(d.daily)}
 <h2>Принципалы</h2><p class="mu">Псевдонимные идентификаторы. Данные Telegram, переписка и файлы здесь недоступны.</p>
 <table><thead><tr><th>ID</th><th>Статус</th><th>Аккаунты</th><th>План</th><th>Месяц</th><th>Успешных</th><th>Трафик</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="8" class="mu">Данных пока нет</td></tr>'}</tbody></table><p>${pager}</p>${owner}`,
     u

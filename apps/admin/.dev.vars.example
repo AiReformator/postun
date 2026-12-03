@@ -14,3 +14,5 @@ ADMIN_SESSION_KEY=
 # ADMIN_OIDC_EXTRA_AUDIENCE=<value id_token aud must include | none>
 # Optional tuning (plain vars): ADMIN_REQUIRE_MFA_AMR=true, ADMIN_MFA_AMR_VALUES=mfa,otp,hwk,swk,pop,
 # ADMIN_OIDC_CLIENT_AUTH=basic|post, ADMIN_OIDC_ID_TOKEN_ALG=RS256
+# Optional: Cloudflare API token with only Account Analytics Read (daily_stats, docs/09 §5). Leave empty locally.
+ANALYTICS_TOKEN=

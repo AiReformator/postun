@@ -5,6 +5,7 @@ import { authorizationUrl, completeLogin, Denied, discover, endSessionUrl, IdpUn
 import { FLOW_TTL_MS, openFlow, sealFlow, stateMatches } from './flow';
 import { audit, authenticate, COOKIE, createSession, destroySession, FLOW_COOKIE, hashOf, isBlocked, ABSOLUTE_MS, type Session } from './session';
 import { dashboard, flashText, loginPage, messagePage, type DashData } from './views';
+import { refreshDailyStats, type DailyStats } from './stats';
 
 export { ProjectionSink } from './projection';
 
@@ -100,15 +101,17 @@ async function dashboardPage(c: Ctx, s: Session): Promise<Response> {
        FROM projections`
     )
     .bind(month, month)
-    .first<Omit<DashData, 'rows' | 'page' | 'hasNext' | 'quota' | 'month'>>();
+    .first<Omit<DashData, 'rows' | 'page' | 'hasNext' | 'quota' | 'month' | 'daily'>>();
   const rows = await db
     .prepare('SELECT principal_ref, status, linked_accounts, plan, month, success_count, out_bytes FROM projections ORDER BY updated_at DESC, principal_ref LIMIT ? OFFSET ?')
     .bind(PAGE_SIZE + 1, pageNo * PAGE_SIZE)
     .all<DashData['rows'][number]>();
   const q = await db.prepare('SELECT value FROM admin_settings WHERE key = ?').bind(QUOTA_KEY).first<{ value: string }>();
+  const daily = await db.prepare('SELECT data FROM daily_stats ORDER BY day DESC LIMIT 14').all<{ data: string }>();
   const data: DashData = {
     principals: 0, accounts: 0, active: 0, suspended: 0, deleted: 0, betaFree: 0, monthSuccess: 0, monthBytes: 0,
-    ...t, month, rows: rows.results.slice(0, PAGE_SIZE), page: pageNo, hasNext: rows.results.length > PAGE_SIZE, quota: q?.value ?? null
+    ...t, month, rows: rows.results.slice(0, PAGE_SIZE), page: pageNo, hasNext: rows.results.length > PAGE_SIZE, quota: q?.value ?? null,
+    daily: daily.results.map((r) => JSON.parse(r.data) as DailyStats)
   };
   return html(c, 200, (n) => dashboard(n, data, s, flashText(c.url.searchParams.get('msg'))));
 }
@@ -204,7 +207,7 @@ export default {
     }
   },
 
-  /** Hourly retention purge: audit 30 days, problem reports 90 days, session events 180 days, expired consumed-state markers (and legacy login states) and sessions. */
+  /** Hourly: retention purge (audit 30 days, problem reports 90 days, session events 180 days, expired consumed-state markers, legacy login states and sessions), then the daily statistics (stats.ts). */
   async scheduled(_c: ScheduledController, env: Env): Promise<void> {
     const now = Date.now();
     await env.ADMIN_DB.batch([
@@ -215,5 +218,11 @@ export default {
       env.ADMIN_DB.prepare('DELETE FROM problem_reports WHERE created_at < ?').bind(now - REPORT_RETENTION_DAYS * 24 * 3600_000),
       env.ADMIN_DB.prepare('DELETE FROM session_events WHERE at < ?').bind(now - SESSION_EVENT_RETENTION_DAYS * 24 * 3600_000)
     ]);
+    try {
+      await refreshDailyStats(env, now);
+    } catch {
+      // Statistics are best effort: never let them fail the purge run. No error details: they may carry the token.
+      console.error('admin: daily stats failed');
+    }
   }
 } satisfies ExportedHandler<Env>;

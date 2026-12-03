@@ -1,5 +1,7 @@
 {
   // postun-admin: generic OIDC BFF + admin UI. Bindings are limited to ADMIN_DB and CONTROL (docs/06 §7, AD-03).
+  // The hourly cron also reads aggregate service metrics over the Analytics Engine SQL API (secret ANALYTICS_TOKEN,
+  // Account Analytics Read only; ANALYTICS_ACCOUNT_ID is filled at deploy) into daily_stats (docs/09 §5).
   "name": "postun-admin",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
@@ -7,7 +9,7 @@
   "observability": { "enabled": false },
   // "routes": [{ "pattern": "admin.postun.org", "custom_domain": true }],
   "triggers": { "crons": ["17 * * * *"] },
-  "vars": { "APP_ENV": "production", "ADMIN_ORIGIN": "https://admin.postun.org" },
+  "vars": { "APP_ENV": "production", "ADMIN_ORIGIN": "https://admin.postun.org", "ANALYTICS_ACCOUNT_ID": "REPLACE_WITH_ACCOUNT_ID" },
   "d1_databases": [
     {
       "binding": "ADMIN_DB",
@@ -24,7 +26,7 @@
       "observability": { "enabled": false },
       // "routes": [{ "pattern": "admin-staging.postun.org", "custom_domain": true }],
       "triggers": { "crons": ["17 * * * *"] },
-      "vars": { "APP_ENV": "staging", "ADMIN_ORIGIN": "https://admin-staging.postun.org" },
+      "vars": { "APP_ENV": "staging", "ADMIN_ORIGIN": "https://admin-staging.postun.org", "ANALYTICS_ACCOUNT_ID": "REPLACE_WITH_ACCOUNT_ID" },
       "d1_databases": [
         {
           "binding": "ADMIN_DB",
