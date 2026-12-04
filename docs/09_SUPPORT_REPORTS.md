@@ -63,8 +63,29 @@
 
 `age_s` у аккаунтов, подключённых до появления копии, считается от создания аккаунта, пока его не переподключат.
 
-## 5. Проверка по расписанию
+## 5. Статистика по дням
 
-Проверку «не появилось ли новых обращений» можно запускать по расписанию (раз в сутки) с доступом на чтение к Admin D1: она
-выбирает `status = 'new'`, кратко пересказывает их владельцу и предлагает исправления. Автоматические изменения в продакшене
-такая проверка не делает.
+Таблица `daily_stats` в Admin D1 (`migrations/admin/0005_daily_stats.sql`, код `apps/admin/src/stats.ts`): одна строка на UTC-день,
+поле `data` — JSON схемы `daily-v1`. Её раз в час заполняет cron `postun-admin`: читает служебные метрики (Analytics Engine, датасет
+`postun_metrics`, docs/03 «Служебные метрики») через SQL API и считает за тот же день события `session_events` и обращения
+`problem_reports`. Только агрегаты, без идентификаторов; метки сверяются с закрытыми словарями (инструменты, коды ошибок, шаги
+OAuth), всё прочее записывается как `other`. Последние 14 дней видны в админке («Статистика по дням»). Хранение 400 дней.
+
+Поля `data`: `users.active` (разных пользователей с вызовом за день), `users.firstInMonth`, `calls` (`total`, `ok`, `errors`,
+`avgMs`, `p50Ms`, `p95Ms`, `byTool`, `errorCodes`, `reasons`), `oauth` (шаг → исход → число), `snapshot` (последний часовой
+снимок: пользователи, аккаунты, гранты, регистрации за 24 ч), `sessions` (`событие` или `событие:КОД` → число), `reports`,
+`metrics` (`false` — метрики не прочитаны, заполнены только счётчики журнала и обращений). Строка дня становится окончательной
+(`final = 1`), когда её пересчитали с метриками через 2 часа после конца дня.
+
+Настройка: Worker secret `ANALYTICS_TOKEN` у `postun-admin` — API-токен Cloudflare с одним правом **Account Analytics Read**
+(Cloudflare → My Profile → API Tokens → Create Token → Custom token; задать в Workers → postun-admin → Settings → Variables and
+Secrets как Secret или `npx wrangler secret put ANALYTICS_TOKEN --name postun-admin`). `ANALYTICS_ACCOUNT_ID` подставляется при
+выкладке из `CLOUDFLARE_ACCOUNT_ID`. Без токена таблица всё равно заполняется, но с `metrics: false`.
+
+Пример: `SELECT day, json_extract(data,'$.users.active') AS active, json_extract(data,'$.calls.total') AS calls, json_extract(data,'$.calls.errors') AS errors FROM daily_stats ORDER BY day DESC LIMIT 7;`
+
+## 6. Проверка по расписанию
+
+Ежедневная проверка по расписанию читает Admin D1 только на чтение: сводку `daily_stats` за последние дни, новые обращения
+(`status = 'new'`), кратко пересказывает их владельцу и предлагает исправления. Автоматические изменения в продакшене такая
+проверка не делает.

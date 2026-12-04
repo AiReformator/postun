@@ -117,7 +117,7 @@ Workers Logs, traces, Tail и внешняя телеметрия с польз�
 файлы, IP и User-Agent; тесты `apps/*/test/metrics.test.ts`, `packages/contracts/test/metrics.test.ts` и
 `apps/auth/test/oauth.test.ts` это проверяют. Запись best effort: сбой датасета не
 влияет на ответ пользователю и не останавливает cron. Хранение — по правилам Analytics Engine (3 месяца). Чтение —
-SQL API Analytics Engine токеном оператора с одним правом Account Analytics Read. Часовой снимок читает каждую таблицу
+SQL API Analytics Engine токеном оператора с одним правом Account Analytics Read. Этот токен хранится как секрет `postun-admin`, который раз в час сводит метрики по дням в таблицу `daily_stats` Admin D1 (только агрегаты, хранение 400 дней, docs/09 §5). Часовой снимок читает каждую таблицу
 Control D1 один раз (строк за час примерно столько, сколько строк в `principals`, `linked_accounts`,
 `grant_reference` и `web_sessions` вместе); на тарифе Workers Free это учитывать в дневном лимите чтения строк D1.
 

@@ -4,7 +4,8 @@
 // from its protected environment. Custom-domain routes are derived from one domain setting. The staging `env` block
 // is dropped so the rendered file describes exactly one deployment.
 //
-// Environment: POSTUN_DOMAIN (e.g. example.org), POSTUN_KV_OAUTH_ID, POSTUN_D1_CONTROL_ID, POSTUN_D1_ADMIN_ID.
+// Environment: POSTUN_DOMAIN (e.g. example.org), POSTUN_KV_OAUTH_ID, POSTUN_D1_CONTROL_ID, POSTUN_D1_ADMIN_ID,
+// CLOUDFLARE_ACCOUNT_ID (admin only: Analytics Engine SQL API).
 // Usage: node scripts/deploy/render-wrangler.mjs [app ...]   (default: every deployable app)
 // Errors name the missing setting, never a value.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -21,7 +22,8 @@ export const APPS = ['auth', 'mcp', 'admin', 'web'];
 const PLACEHOLDERS = {
   REPLACE_WITH_KV_ID: 'POSTUN_KV_OAUTH_ID',
   REPLACE_WITH_D1_ID: 'POSTUN_D1_CONTROL_ID',
-  REPLACE_WITH_ADMIN_D1_ID: 'POSTUN_D1_ADMIN_ID'
+  REPLACE_WITH_ADMIN_D1_ID: 'POSTUN_D1_ADMIN_ID',
+  REPLACE_WITH_ACCOUNT_ID: 'CLOUDFLARE_ACCOUNT_ID'
 };
 const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const ID_RE = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;

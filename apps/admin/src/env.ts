@@ -26,4 +26,8 @@ export interface Env {
   ADMIN_OIDC_CLIENT_AUTH?: string;
   /** Expected ID token signature algorithm (default RS256). */
   ADMIN_OIDC_ID_TOKEN_ALG?: string;
+  /** Cloudflare account id for the Analytics Engine SQL API (filled at deploy from CLOUDFLARE_ACCOUNT_ID). */
+  ANALYTICS_ACCOUNT_ID?: string;
+  /** Secret: API token with the single permission Account Analytics Read. Without it daily_stats keeps local counts only. */
+  ANALYTICS_TOKEN?: string;
 }
