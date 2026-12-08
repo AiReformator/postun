@@ -55,6 +55,11 @@ export interface MediaStream {
   cancel(): Promise<void>;
 }
 
+export interface SeenAs {
+  ip: string;
+  country: string;
+}
+
 /** One authorised Telegram session, open for the duration of a single operation. */
 export interface TelegramSession {
   /** `archived`: false lists the main chat list, true only the chats in Telegram's archive folder (a separate list with its own paging). */
@@ -67,6 +72,12 @@ export interface TelegramSession {
   openMediaStream(peerId: string, messageId: number, range: { start: number; end: number }): Promise<MediaStream>;
   /** Cheapest authenticated request ("who am I"): proves the session is still valid without reading any chat content. */
   ping(): Promise<void>;
+  /**
+   * How Telegram sees this session's own connection (account.getAuthorizations, the `current` entry): the network address
+   * and country Telegram reports. Diagnostics only (docs/09): the caller keeps a hash of the address, never the address.
+   * Null when Telegram does not list the current session.
+   */
+  seenAs(): Promise<SeenAs | null>;
   /** Closes the connection. Returns a new session string only when auth key / DC changed. */
   close(): Promise<string | null>;
 }

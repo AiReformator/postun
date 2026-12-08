@@ -48,8 +48,10 @@
 Таблица `session_events` в Admin D1 (`migrations/admin/0004_session_events.sql`) всегда доступна оператору: каждое событие журнала
 соединения (подключение, завершение сессии, повтор ключа, переподключение) попадает туда сразу. Поля: `at` (мс), `principal_ref`,
 `account_ref`, `event`, `code` (имя ошибки Telegram), `source` (инструмент, `health_check`, `link`, `relink`), `age_s` (сколько
-секунд жил ключ), `idle_s` (сколько секунд простояла сессия до события), `opens` (сколько соединений открывалось). Содержимого
-переписки нет. Хранение 180 дней. Приватность: docs/03 §4.
+секунд жил ключ), `idle_s` (сколько секунд простояла сессия до события), `opens` (сколько соединений открывалось), `country`
+(страна, из которой Telegram видит соединение Postun на последней проверке; это Cloudflare, а не владелец) и `ip_changes`
+(сколько раз плановая проверка видела новый адрес с подключения; сам адрес не хранится). Событие `egress_changed` (только
+в этой копии) пишется при смене адреса и один раз после подключения. Содержимого переписки нет. Хранение 180 дней. Приватность: docs/03 §4.
 
 Что смотреть:
 
@@ -57,6 +59,9 @@
   `SELECT code, source, COUNT(*) AS n, ROUND(AVG(age_s)/86400.0,1) AS avg_days, MIN(age_s)/86400.0 AS min_days FROM session_events WHERE event = 'session_ended' GROUP BY code, source;`
 - Не связан ли конец с числом соединений: `SELECT date(at/1000,'unixepoch') AS day, age_s/86400.0 AS days, idle_s/3600.0 AS idle_h, opens FROM session_events WHERE event = 'session_ended' ORDER BY at;`
   (если `opens` на сотни за срок жизни, а у долгоживущих ключей их заметно меньше, стоит держать соединение дольше).
+- Не связан ли конец со сменой адреса и страны: `SELECT datetime(at/1000,'unixepoch') AS t, event, country, ip_changes, age_s/86400.0 AS days FROM session_events WHERE event IN ('egress_changed', 'session_ended') ORDER BY account_ref, at;`
+  (если у погибших ключей `ip_changes` заметно выше или страны меняются, а у долгоживущих адрес стабилен, стоит закрепить выход:
+  свой MTProto-прокси или Workers VPC через сервер с постоянным IP).
 - Нет ли двойного использования ключа: `SELECT * FROM session_events WHERE event = 'key_duplicate' ORDER BY at DESC;`
   (появление записей означает ошибку Postun, а не решение Telegram).
 - Концы за последние сутки: `SELECT * FROM session_events WHERE event = 'session_ended' AND at > (strftime('%s','now') - 86400) * 1000;`

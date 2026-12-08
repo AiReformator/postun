@@ -18,7 +18,7 @@ import { loadConfig, loadKeys } from '../config';
 import type { Env } from '../env';
 import { CAPABILITY_TTL_MS, CHUNK_BYTES, fileHeaders, MAX_TRANSFERS_PER_PRINCIPAL, parseRange, safeContentType, safeDisposition, TRANSFER_STEP_BYTES } from '../files';
 import { TOOL_INPUT } from '../schemas';
-import type { LinkRun, TelegramAdapter, TelegramSession } from '../telegram/adapter';
+import type { LinkRun, SeenAs, TelegramAdapter, TelegramSession } from '../telegram/adapter';
 import { selectAdapter } from '../telegram/adapter';
 import { getHelp, HELP_SITE } from '../help';
 import { isSessionEnded, mapTelegramError, sessionEnded } from '../telegram/errors';
@@ -875,12 +875,17 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
         at,
         ageSeconds: event === 'linked' || event === 'relinked' ? 0 : secs(linkedAt),
         idleSeconds: secs(workedAt),
-        opens: Number(this.getMeta(`opens:${accountId}`) ?? '0')
+        opens: Number(this.getMeta(`opens:${accountId}`) ?? '0'),
+        country: this.getMeta(`seenc:${accountId}`) || null,
+        ipChanges: Number(this.getMeta(`ipchg:${accountId}`) ?? '0')
       });
       if (event === 'linked' || event === 'relinked') {
         this.setMeta(`linkat:${accountId}`, String(at));
         this.setMeta(`ok:${accountId}`, String(at));
         this.setMeta(`opens:${accountId}`, '0');
+        // A new key starts a new count; the first health check after it records where Telegram sees it.
+        this.setMeta(`ipchg:${accountId}`, '0');
+        this.run('DELETE FROM meta WHERE k IN (?, ?)', `seen:${accountId}`, `seenc:${accountId}`);
       }
       if (!parsed.success) return;
       const e = parsed.data;
@@ -901,10 +906,33 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
     }
   }
 
+  /**
+   * Where Telegram sees this session's connection (docs/09): keeps only a short hash of the address and the country
+   * Telegram names. A changed address bumps the change count and sends one operator-only `egress_changed` event (also the
+   * first time after link or relink, as a baseline). Never in the owner's journal; never throws.
+   */
+  private async noteEgress(accountId: string, seen: SeenAs): Promise<void> {
+    try {
+      const country = OperatorSessionEventSchema.shape.country.safeParse(seen.country).success ? seen.country : '';
+      const tag = toBase64Url(await sha256(`${accountId}|${seen.ip}`)).slice(0, 16);
+      const prev = this.getMeta(`seen:${accountId}`);
+      this.setMeta(`seenc:${accountId}`, country);
+      if (prev === tag) return;
+      this.setMeta(`seen:${accountId}`, tag);
+      if (prev !== null) this.setMeta(`ipchg:${accountId}`, String(Number(this.getMeta(`ipchg:${accountId}`) ?? '0') + 1));
+      this.emitOperatorEvent(accountId, 'egress_changed', null, 'health_check', Date.now());
+    } catch {
+      // advisory
+    }
+  }
+
   private purgeEvents(accountId: string): void {
     try {
       this.run('DELETE FROM account_events WHERE account_id = ?', accountId);
-      this.run('DELETE FROM meta WHERE k IN (?, ?, ?, ?)', `probe:${accountId}`, `opens:${accountId}`, `ok:${accountId}`, `linkat:${accountId}`);
+      this.run(
+        'DELETE FROM meta WHERE k IN (?, ?, ?, ?, ?, ?, ?)',
+        `probe:${accountId}`, `opens:${accountId}`, `ok:${accountId}`, `linkat:${accountId}`, `seen:${accountId}`, `seenc:${accountId}`, `ipchg:${accountId}`
+      );
     } catch {
       // advisory
     }
@@ -1594,13 +1622,17 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
       if (!unlock) continue; // busy with a real call: that call finds out by itself
       try {
         this.setMeta(`probe:${r.account_id}`, String(now));
+        let seen = null as SeenAs | null; // assigned in the callback; the cast keeps TS from narrowing it to null
         await this.withSession(r.account_id, keys, 'health_check', async (session) => {
           try {
             await session.ping();
           } catch (e) {
             throw mapTelegramError(e);
           }
+          // Same connection, after the key proved valid; a failure here is diagnostics only and never ends the session.
+          seen = await session.seenAs().catch(() => null);
         });
+        if (seen) await this.noteEgress(r.account_id, seen);
       } catch {
         // noteEnded has already marked and journaled an ended or duplicated session; anything else is transient
       } finally {

@@ -10,7 +10,7 @@ import { PostunError } from '@postun/contracts';
 // Workers forbid compiling WASM from bytes at runtime; a statically imported module is allowed.
 import wasmModule from '../../../../node_modules/@mtcute/wasm/mtcute.wasm';
 import type {
-  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, TelegramAdapter, TelegramSession
+  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, SeenAs, TelegramAdapter, TelegramSession
 } from './adapter';
 import { isPeerRef } from './adapter';
 import { encodeDialogOffset, encodeSearchOffset, parseDialogOffset, parseSearchOffset } from './cursors';
@@ -334,6 +334,12 @@ export class MtcuteSession implements TelegramSession {
 
   async ping(): Promise<void> {
     await this.tg.getMe();
+  }
+
+  async seenAs(): Promise<SeenAs | null> {
+    const r = await this.tg.call({ _: 'account.getAuthorizations' });
+    const cur = r.authorizations.find((a) => a.current);
+    return cur ? { ip: cur.ip, country: cur.country } : null;
   }
 
   async close(): Promise<string | null> {

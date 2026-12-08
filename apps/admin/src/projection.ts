@@ -36,10 +36,10 @@ export class ProjectionSink extends WorkerEntrypoint<Env> implements ProjectionS
   async submitSessionEvent(e: OperatorSessionEvent): Promise<void> {
     const v = OperatorSessionEventSchema.parse(e);
     await this.env.ADMIN_DB.prepare(
-      `INSERT OR IGNORE INTO session_events (at, principal_ref, account_ref, event, code, source, age_s, idle_s, opens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO session_events (at, principal_ref, account_ref, event, code, source, age_s, idle_s, opens, country, ip_changes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-      .bind(v.at, v.principalRef, v.accountRef, v.event, v.code, v.source, v.ageSeconds, v.idleSeconds, v.opens)
+      .bind(v.at, v.principalRef, v.accountRef, v.event, v.code, v.source, v.ageSeconds, v.idleSeconds, v.opens, v.country, v.ipChanges)
       .run();
   }
 

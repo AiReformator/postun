@@ -323,7 +323,7 @@ describe('connection journal (docs/03 section 4)', () => {
     expect(typeof ended.ageSeconds).toBe('number');
     expect(typeof ended.idleSeconds).toBe('number');
     // Nothing but the closed vocabulary and numbers goes to the operator.
-    expect(Object.keys(ended).sort()).toEqual(['accountRef', 'ageSeconds', 'at', 'code', 'event', 'idleSeconds', 'opens', 'principalRef', 'source']);
+    expect(Object.keys(ended).sort()).toEqual(['accountRef', 'ageSeconds', 'at', 'code', 'country', 'event', 'idleSeconds', 'ipChanges', 'opens', 'principalRef', 'source']);
     expect(JSON.stringify(ended)).not.toMatch(/c:1000|query|peer/);
   });
 
@@ -416,6 +416,70 @@ describe('connection journal (docs/03 section 4)', () => {
     expect((await events(w.principalId, acc))[0]).toMatchObject({ event: 'session_ended', source: 'health_check' });
     const list = await callTool(w.token, 'list_accounts', {});
     expect((list.data.accounts as { status: string }[])[0]?.status).toBe('ended'); // no stale "active" for the next client
+  });
+
+  describe('where Telegram sees the session (operator-only egress diagnostics, docs/09)', () => {
+    type Sev = Record<string, unknown>;
+    const sinkStub = () => env.ADMIN_SINK as unknown as { allSessionEvents(): Promise<Sev[]> };
+    const egress = async (acc: string, from: number) => (await sinkStub().allSessionEvents()).slice(from).filter((e) => e.accountRef === acc && e.event === 'egress_changed');
+    const dueNow = (principalId: string, acc: string) =>
+      runInDurableObject(principalStub(principalId), (_i, s) => {
+        s.storage.sql.exec("UPDATE meta SET v = '0' WHERE k = ?", `probe:${acc}`);
+        return s.storage.setAlarm(Date.now() + 5);
+      });
+
+    it('records a baseline, then only address changes, with the country and a change count; never the address', async () => {
+      const w = await setupWorld();
+      const acc = w.accountIds[0] as string;
+      const from = (await sinkStub().allSessionEvents()).length;
+      await armAlarm(w.principalId);
+      await runDurableObjectAlarm(principalStub(w.principalId));
+      expect(await egress(acc, from)).toEqual([expect.objectContaining({ source: 'health_check', code: null, country: 'Germany', ipChanges: 0 })]);
+
+      await dueNow(w.principalId, acc); // same address: nothing new
+      await runDurableObjectAlarm(principalStub(w.principalId));
+      expect(await egress(acc, from)).toHaveLength(1);
+
+      syntheticControl.seenAs = { ip: '203.0.113.9', country: 'Netherlands' };
+      await dueNow(w.principalId, acc);
+      await runDurableObjectAlarm(principalStub(w.principalId));
+      expect((await egress(acc, from)).at(-1)).toMatchObject({ country: 'Netherlands', ipChanges: 1 });
+
+      // The session's end carries the same picture, so the operator sees how much the address moved before the key died.
+      syntheticControl.sessionsEnded = true;
+      await callTool(w.token, 'list_dialogs', { account_id: acc });
+      const ended = (await sinkStub().allSessionEvents()).slice(from).find((e) => e.accountRef === acc && e.event === 'session_ended');
+      expect(ended).toMatchObject({ country: 'Netherlands', ipChanges: 1 });
+
+      // Neither the address nor the egress events reach the owner's journal or storage in the clear.
+      const all = JSON.stringify(await sinkStub().allSessionEvents());
+      expect(all).not.toMatch(/198\.51\.100\.7|203\.0\.113\.9/);
+      const meta = await runInDurableObject(principalStub(w.principalId), (_i, st) => st.storage.sql.exec('SELECT v FROM meta').toArray());
+      expect(JSON.stringify(meta)).not.toMatch(/198\.51\.100\.7|203\.0\.113\.9/);
+      expect((await events(w.principalId, acc)).map((e) => e.event)).not.toContain('egress_changed');
+    });
+
+    it('a failing or empty answer about the session changes nothing and never ends it', async () => {
+      const w = await setupWorld();
+      const acc = w.accountIds[0] as string;
+      const from = (await sinkStub().allSessionEvents()).length;
+      syntheticControl.seenAs = null;
+      await armAlarm(w.principalId);
+      await runDurableObjectAlarm(principalStub(w.principalId));
+      expect(syntheticControl.seenAsCalls).toBe(1);
+      expect(await egress(acc, from)).toEqual([]);
+      expect(await principalStub(w.principalId).endedAccounts(w.principalId)).toEqual([]);
+    });
+
+    it('a country outside the expected form is dropped, the event still goes out', async () => {
+      const w = await setupWorld();
+      const acc = w.accountIds[0] as string;
+      const from = (await sinkStub().allSessionEvents()).length;
+      syntheticControl.seenAs = { ip: '198.51.100.8', country: '<script>1</script>' };
+      await armAlarm(w.principalId);
+      await runDurableObjectAlarm(principalStub(w.principalId));
+      expect(await egress(acc, from)).toEqual([expect.objectContaining({ country: null, ipChanges: 0 })]);
+    });
   });
 
   it('does not repeat the health check within its period and skips an ended account', async () => {
