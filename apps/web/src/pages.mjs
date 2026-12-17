@@ -220,7 +220,7 @@ ${list('chatgptForm', CHATGPT_FORM_FIELDS)}
 }
 
 /** Gemini Team: register a confidential OAuth client, then let every member authorize separately. */
-const GEMINI_TEAM_REGISTER = "umask 077\nclient_file=\"$(mktemp)\"\ncurl --silent --show-error --fail \\\n  --request POST https://auth.postun.org/oauth/register \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"client_name\": \"Postun for Gemini Team\",\n    \"redirect_uris\": [\"https://vertexaisearch.cloud.google.com/oauth-redirect\"],\n    \"grant_types\": [\"authorization_code\", \"refresh_token\"],\n    \"response_types\": [\"code\"],\n    \"token_endpoint_auth_method\": \"client_secret_post\",\n    \"scope\": \"accounts:read dialogs:read messages:read channels:read media:read offline_access\"\n  }' \\\n  --output \"$client_file\" && printf '%s\\n' \"$client_file\"";
+const GEMINI_TEAM_REGISTER = "(\numask 077\nclient_file=\"$(mktemp)\"\ncurl --silent --show-error --fail \\\n  --request POST https://auth.postun.org/oauth/register \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"client_name\": \"Postun for Gemini Team\",\n    \"redirect_uris\": [\"https://vertexaisearch.cloud.google.com/oauth-redirect\"],\n    \"grant_types\": [\"authorization_code\", \"refresh_token\"],\n    \"response_types\": [\"code\"],\n    \"token_endpoint_auth_method\": \"client_secret_post\",\n    \"scope\": \"accounts:read dialogs:read messages:read channels:read media:read offline_access\"\n  }' \\\n  --output \"$client_file\" && printf '%s\\n' \"$client_file\"\n)";
 const GEMINI_TEAM_SETTINGS = [
   ['Name', 'Postun'],
   ['Server URL', MCP_URL],
