@@ -224,6 +224,27 @@ describe('design system', () => {
       expect(html).toContain('claude mcp add --transport http postun https://mcp.postun.org/mcp');
     }
   });
+  it('documents Gemini Team admin and member authorization in every language without claiming a new acceptance result', () => {
+    for (const l of LOCALES) {
+      const html = landing(status, l.code);
+      const guide = html.match(/<details id="connect-geminiapp">([\s\S]*?)<\/details>/)[1];
+      expect(guide).toContain(l.dict.connect.geminiTeamTitle);
+      expect(guide).toContain(l.dict.connect.geminiTeamMember);
+      expect(guide).toContain(l.dict.connect.geminiTeamPrivacy);
+      for (const setting of [
+        'https://auth.postun.org/oauth/register',
+        'https://vertexaisearch.cloud.google.com/oauth-redirect',
+        'https://auth.postun.org/authorize',
+        'https://auth.postun.org/oauth/token',
+        'client_secret_post',
+        'authorization_code',
+        'refresh_token',
+        'accounts:read dialogs:read messages:read channels:read media:read offline_access',
+        'https://docs.cloud.google.com/gemini-enterprise/client/team/admin/custom-mcp-server',
+        'https://docs.cloud.google.com/gemini-enterprise/client/team/web/customize-connectors'
+      ]) expect(guide, l.code).toContain(setting);
+    }
+  });
   it('footer carries the trademark note and the Telegram support link on every page', () => {
     for (const l of LOCALES) {
       for (const html of [landing(status, l.code), useCasesPage(status, l.code), privacy(l.code), terms(l.code), cabinet(status, l.code)]) {

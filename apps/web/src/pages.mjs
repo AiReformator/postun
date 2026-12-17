@@ -219,13 +219,43 @@ ${list('chatgptForm', CHATGPT_FORM_FIELDS)}
 <p class="note client-privacy">${t('connect.chatgptTeamPrivacy')}</p>`;
 }
 
+/** Gemini Team: register a confidential OAuth client, then let every member authorize separately. */
+const GEMINI_TEAM_REGISTER = "umask 077\nclient_file=\"$(mktemp)\"\ncurl --silent --show-error --fail \\\n  --request POST https://auth.postun.org/oauth/register \\\n  --header 'Content-Type: application/json' \\\n  --data '{\n    \"client_name\": \"Postun for Gemini Team\",\n    \"redirect_uris\": [\"https://vertexaisearch.cloud.google.com/oauth-redirect\"],\n    \"grant_types\": [\"authorization_code\", \"refresh_token\"],\n    \"response_types\": [\"code\"],\n    \"token_endpoint_auth_method\": \"client_secret_post\",\n    \"scope\": \"accounts:read dialogs:read messages:read channels:read media:read offline_access\"\n  }' \\\n  --output \"$client_file\" && printf '%s\\n' \"$client_file\"";
+const GEMINI_TEAM_SETTINGS = [
+  ['Name', 'Postun'],
+  ['Server URL', MCP_URL],
+  ['Authentication', 'OAuth 2.0'],
+  ['Client ID', 'client_id'],
+  ['Client secret', 'client_secret'],
+  ['Authorization URL', 'https://auth.postun.org/authorize'],
+  ['Authorization URL Parameters', '—'],
+  ['Token URL', 'https://auth.postun.org/oauth/token'],
+  ['Scopes', 'accounts:read dialogs:read messages:read channels:read media:read offline_access'],
+  ['PKCE', 'S256 — enabled'],
+  ['HTTP Basic Authentication', 'Off (client_secret_post)']
+];
+
+function geminiWorkspace(t) {
+  return `<h4 class="client-sub">${t('connect.geminiTeamTitle')}</h4>
+<p>${t('connect.geminiTeamIntro')}</p>
+<ol class="client-steps">
+<li>${t('connect.geminiTeamRegister')}${snippet(GEMINI_TEAM_REGISTER, t)}</li>
+<li>${t('connect.geminiTeamForm')}
+<ul class="client-steps">${GEMINI_TEAM_SETTINGS.map(([name, value]) => `<li><strong>${esc(name)}:</strong> <code>${esc(value)}</code></li>`).join('')}</ul></li>
+<li>${t('connect.geminiTeamVerify')}</li>
+<li>${t('connect.geminiTeamMember')}</li>
+</ol>
+<p class="note client-privacy">${t('connect.geminiTeamPrivacy')}</p>
+<p class="client-docs"><a href="https://docs.cloud.google.com/gemini-enterprise/client/team/admin/custom-mcp-server">${t('connect.docs')} (Gemini Team)</a> · <a href="https://docs.cloud.google.com/gemini-enterprise/client/team/web/customize-connectors">${t('connect.docs')} (members)</a></p>`;
+}
+
 function connectSection(status, t) {
   const st = Object.fromEntries(status.features.map((f) => [f.id, f.status]));
   // A client is verified only when every status.json feature it lists is PASS (Claude: the connector and Claude Code).
   const verified = (c) => Boolean(c.status) && [c.status].flat().every((id) => st[id] === 'PASS');
   const part = (p) => `<p>${t(`connect.${p.key}`)}</p>${snippet(p.code, t)}<p class="client-docs"><a href="${p.docs}">${t('connect.docs')}</a></p>`;
   const body = (c) =>
-    c.parts ? c.parts.map(part).join('') : `<p>${t(`connect.${c.id}`)}</p>${snippet(c.code, t)}${c.id === 'chatgpt' ? chatgptWorkspace(t) : ''}<p class="client-docs"><a href="${c.docs}">${t('connect.docs')}</a></p>`;
+    c.parts ? c.parts.map(part).join('') : `<p>${t(`connect.${c.id}`)}</p>${snippet(c.code, t)}${c.id === 'chatgpt' ? chatgptWorkspace(t) : c.id === 'geminiApp' ? geminiWorkspace(t) : ''}<p class="client-docs"><a href="${c.docs}">${t('connect.docs')}</a></p>`;
   const item = (c, ok) => `<details id="connect-${c.id.toLowerCase()}"><summary><span class="client-name">${esc(c.name)}</span>${ok ? `<span class="pill pill-ok">${t('landing.clientVerified')}</span>` : ''}</summary>
 <div class="client-body">${body(c)}</div></details>`;
   const ok = CLIENTS.filter(verified);
