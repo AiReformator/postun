@@ -31,6 +31,8 @@ export interface Env {
   PACING_FLOOD_MARGIN_SECONDS?: string;
   FLOOD_AUTO_SLEEP_SECONDS?: string;
   FLOOD_AUTO_RETRIES?: string;
+  /** 'off': fail instead of going direct when the configured proxy does not work. */
+  MTPROXY_FALLBACK?: string;
   // secrets (never in wrangler.jsonc; see .dev.vars.example)
   TELEGRAM_API_ID?: string;
   TELEGRAM_API_HASH?: string;
@@ -39,6 +41,8 @@ export interface Env {
   SESSION_KEK_PREVIOUS?: string;
   SESSION_KEK_PREVIOUS_VERSION?: string;
   CURSOR_HMAC_KEY?: string;
+  /** Optional MTProxy link (tg://proxy?... or https://t.me/proxy?...); unset: always direct. */
+  MTPROXY_URL?: string;
 }
 
 export type { AdminProjection };

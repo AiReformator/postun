@@ -3,18 +3,20 @@
  * decrypted session, connected, used and destroyed: no persistent outgoing socket.
  * Never log SDK errors, message text, QR URLs or session strings.
  */
-import { Long } from '@mtcute/core';
-import type { Dialog, Document, Message, Peer, Photo, tl } from '@mtcute/core';
-import { MemoryStorage, networkMiddlewares, TelegramClient, WebCryptoProvider, WebSocketTransport } from '@mtcute/web';
+import { Long, tl } from '@mtcute/core';
+import type { Dialog, Document, Message, Peer, Photo, TelegramTransport } from '@mtcute/core';
+import { LogManager } from '@mtcute/core/utils.js';
+import { MemoryStorage, networkMiddlewares, TelegramClient, WebCryptoProvider, WebPlatform, WebSocketTransport } from '@mtcute/web';
 import { PostunError } from '@postun/contracts';
 // Workers forbid compiling WASM from bytes at runtime; a statically imported module is allowed.
 import wasmModule from '../../../../node_modules/@mtcute/wasm/mtcute.wasm';
 import type {
-  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, TelegramAdapter, TelegramSession
+  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, ProxyFailure, SeenAs, TelegramAdapter, TelegramSession
 } from './adapter';
 import { isPeerRef } from './adapter';
 import { encodeDialogOffset, encodeSearchOffset, parseDialogOffset, parseSearchOffset } from './cursors';
 import { mapTelegramError } from './errors';
+import { parseProxyUrl, PROXY_ANSWER_TIMEOUT_MS, PROXY_RETRY_AFTER_MS, ProxyError, WorkersMtProxyTransport, type Dial } from './proxy';
 
 const ALIGN = 4096;
 
@@ -57,14 +59,31 @@ export function floodMiddlewares(f: FloodOptions): ReturnType<typeof networkMidd
   });
 }
 
-function makeClient(apiId: number, apiHash: string, link = false, flood: FloodOptions = FLOOD_DEFAULTS): TelegramClient {
+/** The optional proxy route. `url` is a secret. */
+export interface ProxyOptions {
+  url: string;
+  /** Go direct when the proxy does not work; false: fail the call instead. */
+  fallback: boolean;
+  /** Tests only. */
+  dial?: Dial;
+}
+
+export function proxyOptionsFromEnv(env: { MTPROXY_URL?: string; MTPROXY_FALLBACK?: string }): ProxyOptions | null {
+  const url = env.MTPROXY_URL?.trim();
+  return url ? { url, fallback: env.MTPROXY_FALLBACK?.trim() !== 'off' } : null;
+}
+
+/** Per isolate: until when the proxy is considered down. Exported for tests. */
+export const proxyBreaker = { downUntil: 0 };
+
+function makeClient(apiId: number, apiHash: string, link: boolean, flood: FloodOptions, transport: TelegramTransport): TelegramClient {
   return new TelegramClient({
     network: { middlewares: floodMiddlewares(flood) },
     apiId,
     apiHash,
     storage: new MemoryStorage(),
     crypto: new WebCryptoProvider({ wasmInput: wasmModule }),
-    transport: new WebSocketTransport(),
+    transport,
     logLevel: 0,
     ...(link ? { disableUpdates: false, updates: false as const } : { disableUpdates: true })
   });
@@ -155,7 +174,7 @@ function boundedNumber(v: string | null): number | null {
 
 /** Exported for tests. */
 export class MtcuteSession implements TelegramSession {
-  constructor(private readonly tg: TelegramClient, private readonly initial: string) {}
+  constructor(private readonly tg: TelegramClient, private readonly initial: string, readonly proxyFailure?: ProxyFailure) {}
 
   async listDialogs(limit: number, offset: string | null, archived = false): Promise<Page<DialogDto>> {
     // Telegram keeps archived chats in a separate folder (folder 1); mtcute's default 'exclude' reads only folder 0.
@@ -336,6 +355,12 @@ export class MtcuteSession implements TelegramSession {
     await this.tg.getMe();
   }
 
+  async seenAs(): Promise<SeenAs | null> {
+    const r = await this.tg.call({ _: 'account.getAuthorizations' });
+    const cur = r.authorizations.find((a) => a.current);
+    return cur ? { ip: cur.ip, country: cur.country } : null;
+  }
+
   async close(): Promise<string | null> {
     let updated: string | null = null;
     try {
@@ -349,15 +374,90 @@ export class MtcuteSession implements TelegramSession {
   }
 }
 
+interface Opened {
+  tg: TelegramClient;
+  proxyFailure?: ProxyFailure;
+}
+
 export class MtcuteAdapter implements TelegramAdapter {
-  constructor(private readonly apiId: number, private readonly apiHash: string, private readonly flood: FloodOptions = FLOOD_DEFAULTS) {}
+  constructor(
+    private readonly apiId: number,
+    private readonly apiHash: string,
+    private readonly flood: FloodOptions = FLOOD_DEFAULTS,
+    private readonly proxy: ProxyOptions | null = null
+  ) {}
+
+  /**
+   * A connected client, through the proxy when one is configured and works, otherwise direct. The route is chosen once
+   * per client and kept for all its connections: one Telegram key must not be used from two addresses at the same time
+   * (AUTH_KEY_DUPLICATED). Only a proxy that does not work leads to the direct route; Telegram's own errors never do.
+   */
+  private async openClient(session: string | null, link = false): Promise<Opened> {
+    let proxyFailure: ProxyFailure | undefined;
+    if (this.proxy) {
+      if (Date.now() >= proxyBreaker.downUntil) {
+        try {
+          return { tg: await this.viaProxy(this.proxy, session, link) };
+        } catch (e) {
+          if (!(e instanceof ProxyError)) throw e;
+          proxyFailure = e.reason;
+          proxyBreaker.downUntil = Date.now() + PROXY_RETRY_AFTER_MS;
+        }
+      }
+      if (!this.proxy.fallback) throw new PostunError('UPSTREAM_UNAVAILABLE');
+    }
+    const tg = makeClient(this.apiId, this.apiHash, link, this.flood, new WebSocketTransport());
+    try {
+      if (session !== null) await tg.importSession(session, true);
+      await tg.connect();
+    } catch (e) {
+      await tg.destroy().catch(() => undefined);
+      throw e;
+    }
+    return proxyFailure ? { tg, proxyFailure } : { tg };
+  }
+
+  private async viaProxy(proxy: ProxyOptions, session: string | null, link: boolean): Promise<TelegramClient> {
+    const endpoint = parseProxyUrl(proxy.url);
+    if (!endpoint) throw new ProxyError('proxy_config');
+    let transport: WorkersMtProxyTransport;
+    try {
+      transport = new WorkersMtProxyTransport(endpoint, proxy.dial); // throws on a secret mtcute does not support
+      const crypto = new WebCryptoProvider({ wasmInput: wasmModule });
+      await crypto.initialize();
+      const log = new LogManager('postun', new WebPlatform());
+      log.level = 0;
+      transport.setup(crypto, log);
+    } catch {
+      throw new ProxyError('proxy_config');
+    }
+    await transport.prepare();
+    const tg = makeClient(this.apiId, this.apiHash, link, this.flood, transport);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (session !== null) await tg.importSession(session, true);
+      // A connected proxy may still have no way to Telegram: ask Telegram something that needs no authorisation. Any
+      // answer, also an error from Telegram, proves the route; the operation itself then deals with such an error.
+      const answered = tg.connect().then(() => tg.call({ _: 'help.getNearestDc' })).then(() => true, (e: unknown) => e instanceof tl.RpcError);
+      const silent = new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), PROXY_ANSWER_TIMEOUT_MS);
+      });
+      if (!(await Promise.race([answered, silent]))) throw new ProxyError('proxy_no_answer');
+      return tg;
+    } catch (e) {
+      await tg.destroy().catch(() => undefined);
+      throw e;
+    } finally {
+      clearTimeout(timer);
+      transport.dispose();
+    }
+  }
 
   startQrLink(hooks: LinkHooks): LinkRun {
-    const tg = makeClient(this.apiId, this.apiHash, true);
     const ac = new AbortController();
     const done = (async (): Promise<LinkResult> => {
+      const { tg } = await this.openClient(null, true);
       try {
-        await tg.connect();
         const user = await tg.signInQr({
           onUrlUpdated: (url, expires) => hooks.onQr(url, expires),
           password: () => hooks.requestPassword(),
@@ -374,28 +474,24 @@ export class MtcuteAdapter implements TelegramAdapter {
   }
 
   async open(session: string): Promise<TelegramSession> {
-    const tg = makeClient(this.apiId, this.apiHash, false, this.flood);
     try {
-      await tg.importSession(session, true);
-      await tg.connect();
+      const { tg, proxyFailure } = await this.openClient(session);
+      return new MtcuteSession(tg, session, proxyFailure);
     } catch (e) {
-      await tg.destroy().catch(() => undefined);
       throw mapTelegramError(e);
     }
-    return new MtcuteSession(tg, session);
   }
 
   async logOut(session: string): Promise<void> {
-    const tg = makeClient(this.apiId, this.apiHash);
+    let tg: TelegramClient | undefined;
     try {
-      await tg.importSession(session, true);
-      await tg.connect();
+      ({ tg } = await this.openClient(session));
       await tg.logOut();
     } catch (e) {
       // An already dead authorisation is the outcome we want.
       if (mapTelegramError(e).code !== 'ACCOUNT_NOT_ACTIVE') throw mapTelegramError(e);
     } finally {
-      await tg.destroy().catch(() => undefined);
+      await tg?.destroy().catch(() => undefined);
     }
   }
 }

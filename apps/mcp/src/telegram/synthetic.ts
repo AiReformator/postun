@@ -3,7 +3,7 @@
  * All data is generated deterministically from the session seed; nothing here is a real person.
  */
 import type {
-  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, PeerKind,
+  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, PeerKind, ProxyFailure,
   TelegramAdapter, TelegramSession
 } from './adapter';
 
@@ -35,6 +35,11 @@ export const syntheticControl = {
   streamErrorAfterBytes: -1,
   /** Telegram ended every existing session: opening one fails with AUTH_KEY_UNREGISTERED. */
   sessionsEnded: false,
+  /** What account.getAuthorizations reports for the current session; null: Telegram does not list it. */
+  seenAs: { ip: '198.51.100.7', country: 'Germany' } as { ip: string; country: string } | null,
+  seenAsCalls: 0,
+  /** The next sessions report that the proxy failed and they went direct. */
+  proxyFailure: undefined as ProxyFailure | undefined,
   reset(): void {
     this.opens = 0;
     this.ops = 0;
@@ -50,6 +55,9 @@ export const syntheticControl = {
     this.nextTelegramId = '700000001';
     this.streamErrorAfterBytes = -1;
     this.sessionsEnded = false;
+    this.seenAs = { ip: '198.51.100.7', country: 'Germany' };
+    this.seenAsCalls = 0;
+    this.proxyFailure = undefined;
   }
 };
 
@@ -80,6 +88,8 @@ function fileSize(id: number): number {
 }
 
 class SyntheticSession implements TelegramSession {
+  readonly proxyFailure = syntheticControl.proxyFailure;
+
   constructor(private readonly seed: string) {}
 
   private async tick(): Promise<void> {
@@ -253,6 +263,12 @@ class SyntheticSession implements TelegramSession {
 
   async ping(): Promise<void> {
     await this.tick();
+  }
+
+  /** Not counted in `ops`: tests count Telegram reads that do work, and this is the health check's own follow-up. */
+  async seenAs(): Promise<{ ip: string; country: string } | null> {
+    syntheticControl.seenAsCalls++;
+    return syntheticControl.seenAs ? { ...syntheticControl.seenAs } : null;
   }
 
   async close(): Promise<string | null> {

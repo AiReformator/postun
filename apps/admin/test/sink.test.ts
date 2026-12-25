@@ -48,14 +48,14 @@ const report = (over: Record<string, unknown> = {}) => ({
 
 const sev = (over: Record<string, unknown> = {}) => ({
   principalRef: 'ref_BBBBBBBBBBBBBBBBBBBB', accountRef: '11111111-1111-4111-8111-111111111111', event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages',
-  at: 1_800_000_000_000, ageSeconds: 650_000, idleSeconds: 3600, opens: 412, ...over
+  at: 1_800_000_000_000, ageSeconds: 650_000, idleSeconds: 3600, opens: 412, country: 'Germany', ipChanges: 3, ...over
 });
 
 describe('ProjectionSink.submitSessionEvent (operator copy of the connection journal)', () => {
   it('stores one event with its three numbers', async () => {
     await sink().submitSessionEvent(sev() as never);
     const r = await db.prepare('SELECT * FROM session_events').first<Record<string, unknown>>();
-    expect(r).toMatchObject({ at: 1_800_000_000_000, principal_ref: 'ref_BBBBBBBBBBBBBBBBBBBB', account_ref: '11111111-1111-4111-8111-111111111111', event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages', age_s: 650_000, idle_s: 3600, opens: 412 });
+    expect(r).toMatchObject({ at: 1_800_000_000_000, principal_ref: 'ref_BBBBBBBBBBBBBBBBBBBB', account_ref: '11111111-1111-4111-8111-111111111111', event: 'session_ended', code: 'AUTH_KEY_UNREGISTERED', source: 'search_messages', age_s: 650_000, idle_s: 3600, opens: 412, country: 'Germany', ip_changes: 3 });
   });
   it('is idempotent: a retry of the same event stores nothing new', async () => {
     await sink().submitSessionEvent(sev() as never);
@@ -63,16 +63,20 @@ describe('ProjectionSink.submitSessionEvent (operator copy of the connection jou
     expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(1);
   });
   it('accepts events without a code, source or timing', async () => {
-    await sink().submitSessionEvent(sev({ event: 'linked', code: null, source: null, ageSeconds: null, idleSeconds: null, opens: 0 }) as never);
+    await sink().submitSessionEvent(sev({ event: 'linked', code: null, source: null, ageSeconds: null, idleSeconds: null, opens: 0, country: null, ipChanges: 0 }) as never);
     expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(1);
   });
   it('rejects anything outside the closed vocabulary and stores nothing', async () => {
     const bad = [
       sev({ event: 'free text' }), sev({ code: 'MY_OWN_CODE' }), sev({ source: 'Has Spaces and 123' }), sev({ source: 'x'.repeat(41) }), sev({ accountRef: 'not-a-uuid' }),
-      sev({ principalRef: 'short' }), sev({ at: 0 }), sev({ ageSeconds: -1 }), sev({ opens: 1.5 }), { ...sev(), peer: 'c:1000:7' }, { ...sev(), query: 'secret' }
+      sev({ principalRef: 'short' }), sev({ at: 0 }), sev({ ageSeconds: -1 }), sev({ opens: 1.5 }), sev({ country: '198.51.100.7' }), sev({ country: 'https://x.y' }), sev({ ipChanges: -1 }), { ...sev(), ip: '198.51.100.7' }, { ...sev(), peer: 'c:1000:7' }, { ...sev(), query: 'secret' }
     ];
     for (const b of bad) await expect(sink().submitSessionEvent(b as never)).rejects.toThrow();
     expect((await db.prepare('SELECT COUNT(*) AS n FROM session_events').first<{ n: number }>())?.n).toBe(0);
+  });
+  it('stores the operator-only egress_changed event with country and change count', async () => {
+    await sink().submitSessionEvent(sev({ event: 'egress_changed', code: null, source: 'health_check', country: 'Côte d\'Ivoire', ipChanges: 0 }) as never);
+    expect(await db.prepare('SELECT event, country, ip_changes FROM session_events').first()).toEqual({ event: 'egress_changed', country: 'Côte d\'Ivoire', ip_changes: 0 });
   });
   it('removes the owner\'s events when the profile is deleted, and only theirs', async () => {
     await sink().submitSessionEvent(sev() as never);

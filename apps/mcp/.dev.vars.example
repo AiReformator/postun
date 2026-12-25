@@ -10,3 +10,5 @@ SESSION_KEK_PREVIOUS=
 SESSION_KEK_PREVIOUS_VERSION=
 # >= 32 random bytes, base64url.
 CURSOR_HMAC_KEY=
+# Optional: MTProxy link (tg://proxy?server=...&port=...&secret=...). Unset: Postun connects to Telegram directly.
+MTPROXY_URL=

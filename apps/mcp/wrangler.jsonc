@@ -40,6 +40,8 @@
     "PACING_FLOOD_MARGIN_SECONDS": "5",
     "FLOOD_AUTO_SLEEP_SECONDS": "8",
     "FLOOD_AUTO_RETRIES": "1",
+    // Used only with the optional secret MTPROXY_URL (docs/02 §6c); "off" fails the call instead of going direct.
+    "MTPROXY_FALLBACK": "on",
     "TELEGRAM_ADAPTER": "mtcute"
   },
   "env": {
@@ -78,6 +80,8 @@
         "PACING_FLOOD_MARGIN_SECONDS": "5",
         "FLOOD_AUTO_SLEEP_SECONDS": "8",
         "FLOOD_AUTO_RETRIES": "1",
+        // Used only with the optional secret MTPROXY_URL (docs/02 §6c); "off" fails the call instead of going direct.
+        "MTPROXY_FALLBACK": "on",
         "TELEGRAM_ADAPTER": "mtcute"
       }
     }
