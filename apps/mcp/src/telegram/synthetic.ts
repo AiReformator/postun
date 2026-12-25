@@ -3,7 +3,7 @@
  * All data is generated deterministically from the session seed; nothing here is a real person.
  */
 import type {
-  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, PeerKind,
+  ChannelDto, DialogDto, LinkHooks, LinkResult, LinkRun, MediaInfoDto, MediaStream, MessageDto, Page, PeerKind, ProxyFailure,
   TelegramAdapter, TelegramSession
 } from './adapter';
 
@@ -38,6 +38,8 @@ export const syntheticControl = {
   /** What account.getAuthorizations reports for the current session; null: Telegram does not list it. */
   seenAs: { ip: '198.51.100.7', country: 'Germany' } as { ip: string; country: string } | null,
   seenAsCalls: 0,
+  /** The next sessions report that the proxy failed and they went direct. */
+  proxyFailure: undefined as ProxyFailure | undefined,
   reset(): void {
     this.opens = 0;
     this.ops = 0;
@@ -55,6 +57,7 @@ export const syntheticControl = {
     this.sessionsEnded = false;
     this.seenAs = { ip: '198.51.100.7', country: 'Germany' };
     this.seenAsCalls = 0;
+    this.proxyFailure = undefined;
   }
 };
 
@@ -85,6 +88,8 @@ function fileSize(id: number): number {
 }
 
 class SyntheticSession implements TelegramSession {
+  readonly proxyFailure = syntheticControl.proxyFailure;
+
   constructor(private readonly seed: string) {}
 
   private async tick(): Promise<void> {

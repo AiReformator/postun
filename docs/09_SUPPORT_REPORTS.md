@@ -62,6 +62,9 @@
 - Не связан ли конец со сменой адреса и страны: `SELECT datetime(at/1000,'unixepoch') AS t, event, country, ip_changes, age_s/86400.0 AS days FROM session_events WHERE event IN ('egress_changed', 'session_ended') ORDER BY account_ref, at;`
   (если у погибших ключей `ip_changes` заметно выше или страны меняются, а у долгоживущих адрес стабилен, стоит закрепить выход:
   свой MTProto-прокси или Workers VPC через сервер с постоянным IP).
+- Работает ли прокси (docs/02 §6c): `SELECT datetime(at/1000,'unixepoch') AS t, source, country FROM session_events WHERE event = 'proxy_fallback' ORDER BY at DESC;`
+  (`source` — причина: `proxy_config` — ссылка не разобрана, `proxy_connect` — нет соединения или рукопожатия, `proxy_no_answer` —
+  прокси ответил, а Telegram через него нет). Если событий нет, а `country` в `egress_changed` — страна выхода прокси, он работает.
 - Нет ли двойного использования ключа: `SELECT * FROM session_events WHERE event = 'key_duplicate' ORDER BY at DESC;`
   (появление записей означает ошибку Postun, а не решение Telegram).
 - Концы за последние сутки: `SELECT * FROM session_events WHERE event = 'session_ended' AND at > (strftime('%s','now') - 86400) * 1000;`

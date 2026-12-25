@@ -52,6 +52,8 @@ const EVENTS_DEFAULT_LIMIT = 50;
  * ended) before the next AI call stumbles on it. Not more often than this, even if the alarm fires early.
  */
 const HEALTH_CHECK_PERIOD_MS = SWEEP_PERIOD_MS - ALARM_PERIOD_MS;
+/** At most one proxy_fallback event per account in this time. */
+const PROXY_EVENT_PERIOD_MS = 3_600_000;
 /** After AUTH_KEY_DUPLICATED the key may already be dead: check it soon instead of waiting for the next AI call. */
 const DUPLICATE_RECHECK_MS = 2 * 60 * 1000;
 /** Tools whose results are lists of messages; their size is counted against the hourly message budget. */
@@ -772,6 +774,7 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
     } catch (e) {
       throw this.noteEnded(accountId, used, mapTelegramError(e), source);
     }
+    this.noteProxyFailure(accountId, session);
     try {
       const out = await fn(session);
       this.markWorked(accountId);
@@ -926,12 +929,25 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
     }
   }
 
+  /** The proxy failed and this session went direct: one operator-only `proxy_fallback` event per account and hour. Never throws. */
+  private noteProxyFailure(accountId: string, session: TelegramSession): void {
+    try {
+      if (!session.proxyFailure) return;
+      const now = Date.now();
+      if (now - Number(this.getMeta(`pxfb:${accountId}`) ?? '0') < PROXY_EVENT_PERIOD_MS) return;
+      this.setMeta(`pxfb:${accountId}`, String(now));
+      this.emitOperatorEvent(accountId, 'proxy_fallback', null, session.proxyFailure, now);
+    } catch {
+      // advisory
+    }
+  }
+
   private purgeEvents(accountId: string): void {
     try {
       this.run('DELETE FROM account_events WHERE account_id = ?', accountId);
       this.run(
-        'DELETE FROM meta WHERE k IN (?, ?, ?, ?, ?, ?, ?)',
-        `probe:${accountId}`, `opens:${accountId}`, `ok:${accountId}`, `linkat:${accountId}`, `seen:${accountId}`, `seenc:${accountId}`, `ipchg:${accountId}`
+        'DELETE FROM meta WHERE k IN (?, ?, ?, ?, ?, ?, ?, ?)',
+        `probe:${accountId}`, `opens:${accountId}`, `ok:${accountId}`, `linkat:${accountId}`, `seen:${accountId}`, `seenc:${accountId}`, `ipchg:${accountId}`, `pxfb:${accountId}`
       );
     } catch {
       // advisory
@@ -1087,6 +1103,7 @@ export class SessionAndQuotaDO extends DurableObject<Env> {
       } catch (e) {
         throw this.noteEnded(floodAccount, acc?.envelope ?? '', mapTelegramError(e), 'file_download');
       }
+      this.noteProxyFailure(floodAccount, session);
       let media;
       try {
         media = await session.openMediaStream(row.peer_id, row.message_id, { start: range.start, end: range.end });

@@ -482,6 +482,19 @@ describe('connection journal (docs/03 section 4)', () => {
     });
   });
 
+  it('a failed proxy is one operator-only event per account and hour, with the reason as source', async () => {
+    const w = await setupWorld();
+    const acc = w.accountIds[0] as string;
+    const sink = env.ADMIN_SINK as unknown as { allSessionEvents(): Promise<Record<string, unknown>[]> };
+    const from = (await sink.allSessionEvents()).length;
+    syntheticControl.proxyFailure = 'proxy_connect';
+    await callTool(w.token, 'list_dialogs', { account_id: acc });
+    await callTool(w.token, 'list_dialogs', { account_id: acc });
+    const sent = (await sink.allSessionEvents()).slice(from).filter((e) => e.accountRef === acc && e.event === 'proxy_fallback');
+    expect(sent).toEqual([expect.objectContaining({ source: 'proxy_connect', code: null })]);
+    expect((await events(w.principalId, acc)).map((e) => e.event)).not.toContain('proxy_fallback');
+  });
+
   it('does not repeat the health check within its period and skips an ended account', async () => {
     const w = await setupWorld();
     await armAlarm(w.principalId);

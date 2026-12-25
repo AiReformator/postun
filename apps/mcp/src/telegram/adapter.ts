@@ -60,6 +60,9 @@ export interface SeenAs {
   country: string;
 }
 
+/** Why a configured MTProxy was not used (docs/02 §6c): bad link, no connection or handshake, connected but Telegram never answered. */
+export type ProxyFailure = 'proxy_config' | 'proxy_connect' | 'proxy_no_answer';
+
 /** One authorised Telegram session, open for the duration of a single operation. */
 export interface TelegramSession {
   /** `archived`: false lists the main chat list, true only the chats in Telegram's archive folder (a separate list with its own paging). */
@@ -78,6 +81,8 @@ export interface TelegramSession {
    * Null when Telegram does not list the current session.
    */
   seenAs(): Promise<SeenAs | null>;
+  /** Set when this session went direct because the configured proxy had just failed. */
+  readonly proxyFailure?: ProxyFailure | undefined;
   /** Closes the connection. Returns a new session string only when auth key / DC changed. */
   close(): Promise<string | null>;
 }
@@ -116,8 +121,8 @@ export async function selectAdapter(env: Env): Promise<TelegramAdapter> {
   if (env.TELEGRAM_ADAPTER === 'mtcute') {
     const apiId = Number(env.TELEGRAM_API_ID);
     if (!Number.isSafeInteger(apiId) || apiId <= 0 || !env.TELEGRAM_API_HASH) throw new PostunError('CONFIG_MISSING');
-    const { MtcuteAdapter, floodOptionsFromEnv } = await import('./mtcute');
-    return new MtcuteAdapter(apiId, env.TELEGRAM_API_HASH, floodOptionsFromEnv(env));
+    const { MtcuteAdapter, floodOptionsFromEnv, proxyOptionsFromEnv } = await import('./mtcute');
+    return new MtcuteAdapter(apiId, env.TELEGRAM_API_HASH, floodOptionsFromEnv(env), proxyOptionsFromEnv(env));
   }
   throw new PostunError('CONFIG_MISSING');
 }

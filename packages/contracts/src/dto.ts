@@ -32,9 +32,11 @@ export interface LinkedAccountView {
  */
 /**
  * `egress_changed` is operator-only (never in the owner's journal): the periodic health check saw Telegram report this
- * session from a different network address than last time (docs/09).
+ * session from a different network address than last time (docs/09). `proxy_fallback` is operator-only too: the configured
+ * MTProxy did not work and the session went direct; `source` then holds the reason (proxy_config, proxy_connect,
+ * proxy_no_answer).
  */
-export const SESSION_EVENT_KINDS = ['linked', 'session_ended', 'key_duplicate', 'relinked', 'relink_refused', 'egress_changed'] as const;
+export const SESSION_EVENT_KINDS = ['linked', 'session_ended', 'key_duplicate', 'relinked', 'relink_refused', 'egress_changed', 'proxy_fallback'] as const;
 export type SessionEventKind = (typeof SESSION_EVENT_KINDS)[number];
 
 /** What triggered the event: an AI tool call (by tool name), the periodic health check, or the link flow. */
